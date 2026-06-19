@@ -16,7 +16,20 @@
  *
  *)
 open Printf
-open Lwt
+
+(* Async plumbing. The cookie jar lives in a handful of small local
+   files, so the metadata operations (stat/mkdir/rename/unlink/chmod)
+   are performed with the synchronous [Unix] calls the original code
+   already used; the genuinely I/O-bound reads and writes go through
+   Async's [Reader]/[Writer]. Everything is exposed as [Deferred.t]. *)
+let return = Async.Deferred.return
+let ( >>= ) x f = Async.Deferred.bind x ~f
+let ( >>| ) x f = Async.Deferred.map x ~f
+let fail (e : exn) : 'a Async.Deferred.t = raise e
+let catch f handler =
+  Async.Monitor.try_with ~extract_exn:true f >>= function
+  | Ok x -> return x
+  | Error exn -> handler exn
 
 type t = { jar_path : string }
 
@@ -31,20 +44,19 @@ let invalid_names = Re.(List.map compile [
 
 let jar_path { jar_path } = jar_path
 
-let file_kind_match path ~reg ~dir ~other = Lwt_unix.(
-  stat path
-  >>= fun { st_kind; _ } -> match st_kind with
-    | S_REG -> reg ()
-    | S_DIR -> dir ()
-    | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK -> other ()
-)
+let file_kind_match path ~reg ~dir ~other =
+  match Unix.((stat path).st_kind) with
+    | Unix.S_REG -> reg ()
+    | Unix.S_DIR -> dir ()
+    | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
+      other ()
 
 let rec mkdir_p dir =
   match Sys.file_exists dir with
     | true -> return ()
     | false ->
         mkdir_p (Filename.dirname dir)
-        >>= fun () -> Lwt_unix.mkdir dir 0o700
+        >>= fun () -> Unix.mkdir dir 0o700; return ()
 
 let rec init ?jar_path () =
   let jar_path = match jar_path with
@@ -59,7 +71,7 @@ let rec init ?jar_path () =
     | false ->
         printf "Github cookie jar: initialized %s\n" jar_path;
         mkdir_p jar_path
-        >>= init ~jar_path
+        >>= fun () -> init ~jar_path ()
 
 (* Save an authentication token to disk, under the [name]
  * file in the jar *)
@@ -79,7 +91,8 @@ let save ({ jar_path } as jar) ~name ~auth =
         tm.tm_hour tm.tm_min tm.tm_sec in
       let fullback = Filename.concat jar_path backfname in
       printf "Github cookie jar: backing up\n%s -> %s\n" fullname fullback;
-      Lwt_unix.rename fullname fullback
+      Unix.rename fullname fullback;
+      return ()
     in
     catch (fun () ->
       file_kind_match fullname
@@ -101,10 +114,10 @@ let save ({ jar_path } as jar) ~name ~auth =
   let fullname = Filename.concat jar_path name in
   mkdir_p (Filename.dirname fullname)
   >>= fun () ->
-  let auth_fd = Unix.(openfile fullname [O_CREAT; O_TRUNC; O_WRONLY] 0o600) in
-  let auth_oc = Unix.out_channel_of_descr auth_fd in
-  fprintf auth_oc "%s" (Github_j.string_of_auth auth);
-  close_out auth_oc;
+  Async.Writer.save fullname ~contents:(Github_j.string_of_auth auth)
+  >>= fun () ->
+  (* Tighten permissions on the freshly written token file. *)
+  Unix.chmod fullname 0o600;
   printf "Github cookie jar: created %s\n" fullname;
   return jar
 
@@ -112,10 +125,10 @@ let save ({ jar_path } as jar) ~name ~auth =
 let delete jar ~name =
   if List.exists (fun re -> Re.execp re name) invalid_names then
     fail (InvalidName name)
-  else
-    Lwt_unix.unlink (Filename.concat jar.jar_path name)
-    >>= fun () ->
+  else begin
+    Unix.unlink (Filename.concat jar.jar_path name);
     return jar
+  end
 
 (* Read a JSON auth file in and parse it *)
 let read_auth_file { jar_path } name =
@@ -125,19 +138,17 @@ let read_auth_file { jar_path } name =
   begin if safe_perm <> st_perm
     then Unix.chmod fname safe_perm
   end;
-  Lwt_io.with_file ~mode:Lwt_io.input fname
-    (fun ic ->
-       Lwt_stream.fold_s (fun b a -> return (a^b)) (Lwt_io.read_lines ic) ""
-       >>= fun buf ->
-       return (Github_j.auth_of_string buf)
-    )
+  Async.Reader.file_contents fname
+  >>| fun buf ->
+  Github_j.auth_of_string buf
 
 (* Retrieve all the cookies *)
 let get_all ({ jar_path } as jar) =
   let rec traverse dir =
     let base = Filename.concat jar_path dir in
-    let files = Lwt_unix.files_of_directory base in
-    Lwt_stream.fold_s (fun b a ->
+    Async.Sys.readdir base
+    >>= fun files ->
+    Async.Deferred.List.fold (Array.to_list files) ~init:[] ~f:(fun a b ->
       if b = "." || b = ".." then return a else begin
         let path = Filename.concat base b in
         let ident = Filename.concat dir b in
@@ -151,8 +162,8 @@ let get_all ({ jar_path } as jar) =
             >>= fun sub ->
             return (sub@a))
           ~other:(fun () -> return a)
-    end
-    ) files []
+      end
+    )
   in traverse ""
 
 (* Get one cookie by name *)
@@ -161,4 +172,4 @@ let get jar ~name =
     read_auth_file jar name
     >>= fun auth ->
     return (Some auth)
-  ) (fun _ -> return_none)
+  ) (fun _ -> return None)

@@ -15,7 +15,7 @@
  *
  *)
 
-open Lwt
+open Jar_async.Syntax
 open Cmdliner
 open Printf
 
@@ -57,7 +57,7 @@ let list_releases token repos json =
   ) repos in
   (* Get the releases per repo *)
   begin
-    Lwt_list.fold_left_s (fun a (user,repo) ->
+    fold_left_s (fun a (user,repo) ->
       Github.(Monad.(run (
         let releases = Release.for_repo ~token ~user ~repo () in
         Stream.to_list releases
@@ -68,7 +68,7 @@ let list_releases token repos json =
   let rtime (_,_,r) = fst (parse_iso8601_from_github r.Github_t.release_created_at) in
   let releases = List.sort (fun b a -> compare (rtime a) (rtime b)) releases in
   match json with
-  | false -> Lwt_list.iter_s release_to_markdown releases
+  | false -> iter_s release_to_markdown releases
   | true -> releases_to_json releases; return_unit
 
 let cmd =
@@ -79,7 +79,7 @@ let cmd =
   let json =
     let doc = "Output in JSON format." in
     Arg.(value & flag & info ["json"] ~doc) in
-  let term = Term.((const (fun t r j -> Lwt_main.run (list_releases t r j )) $ cookie $ repos $ json)) in
+  let term = Term.((const (fun t r j -> Jar_async.run (list_releases t r j )) $ cookie $ repos $ json)) in
   let info = Cmd.info "git-list-releases" ~version:Jar_version.t ~doc ~man in
   Cmd.v info term
 

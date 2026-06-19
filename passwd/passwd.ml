@@ -1,13 +1,16 @@
 let get ~prompt =
-  let open Lwt in
-  let open Lwt_unix in
-  tcgetattr stdin >>= fun term_io ->
-  tcsetattr stdin TCSANOW { term_io with c_echo = false } >>= fun () ->
-  Lwt_io.print prompt >>= fun () ->
-  Lwt_io.read_line Lwt_io.stdin >>= fun input ->
-  tcsetattr stdin TCSANOW term_io >|= fun () ->
-  input
+  (* Toggle terminal echo off synchronously around the read. *)
+  let term_io = Unix.tcgetattr Unix.stdin in
+  Unix.tcsetattr Unix.stdin Unix.TCSANOW { term_io with Unix.c_echo = false };
+  print_string prompt;
+  flush stdout;
+  Async.Deferred.map
+    (Async.Reader.read_line (Lazy.force Async.Reader.stdin))
+    ~f:(fun res ->
+      Unix.tcsetattr Unix.stdin Unix.TCSANOW term_io;
+      print_newline ();
+      match res with `Ok line -> line | `Eof -> "")
 
 let get_if_unset ~prompt = function
   | None -> get ~prompt
-  | Some p -> Lwt.return p
+  | Some p -> Async.Deferred.return p

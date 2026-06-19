@@ -15,7 +15,7 @@
  *
  *)
 
-open Lwt
+open Test_async
 open Printf
 
 let token = Config.access_token
@@ -70,4 +70,4 @@ let t =
 
   return ()
 
-let _ = Lwt_main.run t
+let _ = Test_async.run t

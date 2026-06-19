@@ -54,7 +54,7 @@ let list_issues token repos ~all ~closed ~prs ~issues =
     | _ -> eprintf "Repositories must be in username/repo format"; exit 1
   ) repos in
   (* Get the issues per repo *)
-  Lwt_list.iter_s (fun (user,repo) ->
+  Jar_async.Syntax.iter_s (fun (user,repo) ->
     let state = if all then `All else if closed then `Closed else `Open in
     Github.(Monad.(run (
       let issues_s = Issue.for_repo ~token ~state ~user ~repo () in
@@ -94,7 +94,7 @@ let cmd =
   let term = Term.((const (fun t r all closed prs_flag issues_flag ->
     let prs = prs_flag || (not issues_flag) in
     let issues = issues_flag || (not prs_flag) in
-    Lwt_main.run (list_issues t r ~all ~closed ~prs ~issues)
+    Jar_async.run (list_issues t r ~all ~closed ~prs ~issues)
   ) $ cookie $ repos $ all $ closed $ no_prs $ no_issues)) in
   let info = Cmd.info "git-list-issues" ~version:Jar_version.t ~doc ~man in
   Cmd.v info term

@@ -16,7 +16,7 @@
  *
  *)
 
-open Lwt
+open Jar_async.Syntax
 open Cmdliner
 
 let create_release ~token
@@ -37,13 +37,9 @@ let create_release ~token
     Release.create ~token ~user ~repo ~release:new_release () >|= Response.value
   ))) >>= fun release ->
   let id = release.release_id in
-  Lwt_list.iter_s (fun filename ->
-    Lwt_io.file_length filename >|= Int64.to_int >>= fun len ->
-    let body = Bytes.create len in
-    Lwt_io.with_file ~mode:Lwt_io.input filename
-      (fun ic -> Lwt_io.read_into_exactly ic body 0 len)
-    >>= fun () ->
-    let body = Bytes.to_string body in
+  iter_s (fun filename ->
+    Async.Reader.file_contents filename
+    >>= fun body ->
     Github.(Monad.(run (
       Release.upload_asset
         ~token ~user ~repo ~id ~filename ~content_type ~body ()
@@ -53,7 +49,7 @@ let create_release ~token
 
 let run token user repo tag release_name target_commitish body assets
     content_type prerelease draft =
-  Lwt_main.run (
+  Jar_async.run (
     create_release ~token
       ~user ~repo ~tag ~release_name ~target_commitish ~body
       ~assets ~content_type ~prerelease ~draft)

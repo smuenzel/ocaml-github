@@ -14,4 +14,4 @@ let t = Github.(Monad.(run (
        return ())))
 ;;
 
-Lwt_main.run t
+Test_async.run t

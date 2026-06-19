@@ -18,8 +18,20 @@
 
 let user_agent = "ocaml-github" (* TODO: add version from build system *)
 
-module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
+module Make(Env : Github_s.Env)(Time : Github_s.Time)(IO : Github_s.IO)
 = struct
+
+  type 'a io = 'a IO.t
+
+  (* Infix and prefix operators over the underlying {!IO} monad. These
+     replace the Lwt operators the implementation used to rely on. *)
+  module IO_infix = struct
+    let return = IO.return
+    let fail = IO.fail
+    let catch = IO.catch
+    let (>>=) m f = IO.bind m f
+    let (>|=) m f = IO.map f m
+  end
 
   let string_of_message message =
     message.Github_t.message_message^
@@ -502,11 +514,10 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
   end
 
   module C = Cohttp
-  module CLB = Cohttp_lwt.Body
 
   module Monad = struct
     open Printf
-    open Lwt
+    open IO_infix
 
     (* Each API call results in either a valid response or
     * an HTTP error. Depending on the error status code, it may
@@ -525,24 +536,24 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
       token: string option
     }
     type 'a signal =
-      | Request of request * (request -> 'a signal Lwt.t)
+      | Request of request * (request -> 'a signal io)
       | Response of 'a
       | Err of error
-    type 'a t = state -> (state * 'a signal) Lwt.t
+    type 'a t = state -> (state * 'a signal) io
 
     let string_of_message = string_of_message
 
     let error_to_string = function
       | Generic (res, body) ->
-        Lwt.return
+        IO.return
           (sprintf "HTTP Error %s\nHeaders:\n%s\nBody:\n%s\n"
              (C.Code.string_of_status (C.Response.status res))
              (String.concat "" (C.Header.to_lines (C.Response.headers res)))
              body)
       | Semantic (_,message) ->
-        Lwt.return ("GitHub API error: "^string_of_message message)
+        IO.return ("GitHub API error: "^string_of_message message)
       | Bad_response (exn,j) ->
-        Lwt.return (sprintf "Bad response: %s\n%s"
+        IO.return (sprintf "Bad response: %s\n%s"
           (Printexc.to_string exn)
           (match j with
            |`None -> "<none>"
@@ -581,32 +592,32 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
       | state, Request (req, reqfn) ->
         reqfn (prepare_request state req)
         >>= fun r ->
-        bind fn (fun state -> Lwt.return (state, r)) state
+        bind fn (fun state -> IO.return (state, r)) state
       | state, Response r -> fn r state
-      | state, ((Err _) as x) -> Lwt.return (state, x)
+      | state, ((Err _) as x) -> IO.return (state, x)
 
-    let return r = fun state -> Lwt.return (state, Response r)
+    let return r = fun state -> IO.return (state, Response r)
     let map f m = bind (fun x -> return (f x)) m
 
     let initial_state = {user_agent=None; token=None}
 
     let run th = bind return th initial_state >>= function
-      | _, Request (_,_) -> Lwt.fail (Failure "Impossible: can't run unapplied request")
-      | _, Response r -> Lwt.return r
-      | _, Err (Semantic (status,msg)) -> Lwt.(fail (Message (status,msg)))
-      | _, Err e -> Lwt.(error_to_string e >>= fun err -> fail (Failure err))
+      | _, Request (_,_) -> IO.fail (Failure "Impossible: can't run unapplied request")
+      | _, Response r -> IO.return r
+      | _, Err (Semantic (status,msg)) -> IO.fail (Message (status,msg))
+      | _, Err e -> IO.bind (error_to_string e) (fun err -> IO.fail (Failure err))
 
     let (>>=) m f = bind f m
     let (>|=) m f = map f m
     let (>>~) m f = m >|= Response.value >>= f
 
     let embed lw =
-      Lwt.(fun state -> lw >>= (fun v -> return (state, Response v)))
+      fun state -> IO.bind lw (fun v -> IO.return (state, Response v))
 
-    let fail exn _state = Lwt.fail exn
+    let fail exn _state = IO.fail exn
 
     let catch try_ with_ state =
-      Lwt.catch (fun () -> try_ () state) (fun exn -> with_ exn state)
+      IO.catch (fun () -> try_ () state) (fun exn -> with_ exn state)
   end
 
   module Endpoint = struct
@@ -659,8 +670,8 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
       let t_1 = try Hashtbl.find poll_after uri_s with Not_found -> 0. in
       Monad.embed begin
         if now < t_1
-        then Time.sleep (t_1 -. now)
-        else Lwt.return_unit
+        then IO.sleep (t_1 -. now)
+        else IO.return ()
       end
   end
 
@@ -671,7 +682,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
       refill   : (unit -> 'a t Monad.t) option;
       endpoint : Endpoint.t;
     }
-    type 'a parse = string -> 'a list Lwt.t
+    type 'a parse = string -> 'a list io
 
     let empty = {
       restart = (fun _endpoint -> Monad.return None);
@@ -762,12 +773,12 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
     | Result of 'a
     | Two_factor of string
 
-  type 'a parse = string -> 'a Lwt.t
+  type 'a parse = string -> 'a io
   type 'a handler = (C.Response.t * string -> bool) * 'a
 
   module API = struct
     (* Use the highest precedence handler that matches the response. *)
-    let rec handle_response redirects (envelope,body as response) = Lwt.(
+    let rec handle_response redirects (envelope,body as response) = IO_infix.(
       function
       | (p, handler)::more ->
         if not (p response) then handle_response redirects response more
@@ -821,26 +832,26 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
 
     (* Force chunked-encoding
      * to be disabled (to satisfy Github, which returns 411 Length Required
-     * to a chunked-encoding POST request). *)
-    let lwt_req {Monad.uri; meth; headers; body} =
+     * to a chunked-encoding POST request). The underlying {!IO.call}
+     * reads the response body fully into a string. *)
+    let do_call {Monad.uri; meth; headers; body} =
       log "Requesting %s" (Uri.to_string uri);
-      let body = CLB.of_string body in
-      CL.call ~headers ~body ~chunked:false meth uri
+      IO.call ~headers ~body ~chunked:false meth uri
 
     let max_redirects = 64
     let make_redirect target = function
       | `Moved_permanently -> Response.Permanent target
       | _ -> Response.Temporary target
 
-    let rec request ?(redirects=[]) ~rate ~token resp_handlers req = Lwt.(
+    let rec request ?(redirects=[]) ~rate ~token resp_handlers req = IO_infix.(
       if List.length redirects > max_redirects
-      then Lwt.fail (Message (`Too_many_requests, Github_t.{
+      then fail (Message (`Too_many_requests, Github_t.{
         message_message = Printf.sprintf
             "ocaml-github exceeded max redirects %d" max_redirects;
         message_errors = [];
       }))
       else
-        lwt_req req
+        do_call req
         >>= fun (resp, body) ->
         update_rate_table rate ?token resp;
         let response_code = C.Response.status resp in
@@ -848,7 +859,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
         match response_code with
         | `Found | `Temporary_redirect | `Moved_permanently -> begin
             match C.Header.get (C.Response.headers resp) "location" with
-            | None -> Lwt.fail (Message (`Expectation_failed, Github_t.{
+            | None -> fail (Message (`Expectation_failed, Github_t.{
               message_message = "ocaml-github got redirect without location";
               message_errors = [];
             }))
@@ -861,7 +872,6 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
               request ~redirects ~rate ~token resp_handlers req
           end
         | _ ->
-          CLB.to_string body >>= fun body ->
           handle_response (List.rev redirects) (resp,body) resp_handlers
     )
 
@@ -883,24 +893,24 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
     let idempotent meth
         ?(rate=Core) ?media_type ?headers ?token ?params ~fail_handlers ~expected_code ~uri
         fn =
-      fun state -> Lwt.return
+      fun state -> IO.return
         (state,
          (Monad.(request ?token ?params
                    {meth; uri; headers=realize_headers ~token ?media_type headers; body=""})
             (request ~rate ~token
                ((code_handler ~expected_code fn)::fail_handlers))))
 
-    let just_body (_,(body:string)):string Lwt.t = Lwt.return body
+    let just_body (_,(body:string)):string io = IO.return body
 
     let effectful meth
         ?(rate=Core) ?headers ?body ?token ?params
         ~fail_handlers ~expected_code ~uri fn =
       let body = match body with None -> ""| Some b -> b in
-      let fn x = Lwt.(just_body x >>= fn) in
+      let fn x = IO_infix.(just_body x >>= fn) in
       let fail_handlers = List.map (fun (p,fn) ->
-        p,Lwt.(fun x -> just_body x >>= fn)
+        p,IO_infix.(fun x -> just_body x >>= fn)
       ) fail_handlers in
-      fun state -> Lwt.return
+      fun state -> IO.return
         (state,
         (Monad.(request ?token ?params
                   {meth; uri; headers=realize_headers ~token headers; body })
@@ -915,11 +925,11 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
         ?(fail_handlers=[]) ?(expected_code=`OK) ?media_type ?headers
         ?token ?params ~uri fn =
       let fail_handlers =
-        map_fail_handlers Lwt.(fun f x -> just_body x >>= f) fail_handlers
+        map_fail_handlers IO_infix.(fun f x -> just_body x >>= f) fail_handlers
       in
       idempotent `GET ?rate ~fail_handlers ~expected_code
         ?media_type ?headers ?token ?params
-        ~uri Lwt.(fun x -> just_body x >>= fn)
+        ~uri IO_infix.(fun x -> just_body x >>= fn)
 
     let rec next_link base = Cohttp.Link.(function
     | { context; arc = { Arc.relation; _ }; target }::_
@@ -930,14 +940,14 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
     )
 
     let stream_fail_handlers restart fhs =
-      map_fail_handlers Lwt.(fun f (_envelope, body) ->
+      map_fail_handlers IO_infix.(fun f (_envelope, body) ->
         f body >>= fun buffer ->
         return {
           Stream.restart; buffer; refill=None; endpoint=Endpoint.empty;
         }
       ) fhs
 
-    let rec stream_next restart request uri fn endpoint (envelope, body) = Lwt.(
+    let rec stream_next restart request uri fn endpoint (envelope, body) = IO_infix.(
       let endpoint = match endpoint.Endpoint.version with
         | None -> Endpoint.poll_result uri envelope
         | Some _ -> endpoint
@@ -962,15 +972,15 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
         let not_mod_handler =
           code_handler ~expected_code:`Not_modified (fun (envelope,_) ->
             Endpoint.update_poll_after uri envelope;
-            Lwt.return_none
+            IO.return None
           )
         in
         let fail_handlers = stream_fail_handlers restart fail_handlers in
-        let fail_handlers = map_fail_handlers Lwt.(fun f response ->
+        let fail_handlers = map_fail_handlers IO_infix.(fun f response ->
           f response >|= fun stream -> Some stream
         ) fail_handlers in
         let fail_handlers = not_mod_handler::fail_handlers in
-        let f ((envelope, _) as response) = Lwt.(
+        let f ((envelope, _) as response) = IO_infix.(
           let endpoint = Endpoint.poll_result uri envelope in
           f response
           >|= fun stream ->
@@ -1049,17 +1059,17 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
         ?(fail_handlers=[]) ?(expected_code=`No_content) ?headers ?token ?params
         ~uri fn =
       let fail_handlers =
-        map_fail_handlers Lwt.(fun f x -> just_body x >>= f) fail_handlers
+        map_fail_handlers IO_infix.(fun f x -> just_body x >>= f) fail_handlers
       in
       idempotent `DELETE ?rate
         ~fail_handlers ~expected_code ?headers ?token ?params
-        ~uri Lwt.(fun x -> just_body x >>= fn)
+        ~uri IO_infix.(fun x -> just_body x >>= fn)
 
     let set_user_agent user_agent = fun state ->
-      Monad.(Lwt.return ({state with user_agent=Some user_agent}, Response ()))
+      Monad.(IO.return ({state with user_agent=Some user_agent}, Response ()))
 
     let set_token token = fun state ->
-      Monad.(Lwt.return ({state with token=Some token}, Response ()))
+      Monad.(IO.return ({state with token=Some token}, Response ()))
 
     let rates_of_resources rate_limit_resources = {
       core = Some rate_limit_resources.Github_t.rate_resources_core;
@@ -1068,7 +1078,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
 
     let request_rate_limit ?token () = Monad.(
       let uri = URI.rate_limit in
-      get ?token ~uri (fun b -> Lwt.return (Github_j.rate_limit_of_string b))
+      get ?token ~uri (fun b -> IO.return (Github_j.rate_limit_of_string b))
       >>~ fun { Github_t.rate_limit_resources } ->
       let rates = rates_of_resources rate_limit_resources in
       Hashtbl.replace rate_table token rates;
@@ -1137,7 +1147,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
   end
 
   module Token = struct
-    open Lwt
+    open IO_infix
     type t = string
 
     let two_factor_auth_handler () =
@@ -1213,10 +1223,8 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
     *)
     let of_code ~client_id ~client_secret ~code () =
       let uri = URI.token ~client_id ~client_secret ~code () in
-      CL.post uri
+      IO.call ~headers:(C.Header.init ()) ~body:"" ~chunked:false `POST uri
       >>= fun (_res, body) ->
-      CLB.to_string body
-      >>= fun body ->
       try
         let form = Uri.query_of_encoded body in
         return (Some (List.(hd (assoc "access_token" form))))
@@ -1229,7 +1237,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
   end
 
   module User = struct
-    open Lwt
+    open IO_infix
 
     let current_info ?token () =
       let uri = URI.user () in
@@ -1249,7 +1257,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
 
   module Organization = struct
     module Hook = struct
-      open Lwt
+      open IO_infix
 
       let for_org ?token ~org () =
         let uri = URI.org_hooks ~org in
@@ -1341,7 +1349,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
         Github_j.event_hook_metadata_of_string payload
     end
 
-    open Lwt
+    open IO_infix
 
     let teams ?token ~org () =
       let uri = URI.org_teams ~org in
@@ -1363,7 +1371,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
   end
 
   module Team = struct
-    open Lwt
+    open IO_infix
 
     let info ?token ~id () =
       let uri = URI.team ~id in
@@ -1537,7 +1545,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
   end
 
   module Pull = struct
-    open Lwt
+    open IO_infix
 
     let for_repo ?token ?(state=`Open) ~user ~repo () =
       let params = Filter.([
@@ -1589,7 +1597,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
   end
 
   module Milestone = struct
-    open Lwt
+    open IO_infix
 
     let for_repo ?token ?(state=`Open) ?(sort=`Due_date) ?(direction=`Desc)
         ~user ~repo () =
@@ -1624,7 +1632,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
   end
 
   module Release = struct
-    open Lwt
+    open IO_infix
 
     let for_repo ?token ~user ~repo () =
       API.get_stream ?token ~uri:(URI.repo_releases ~user ~repo)
@@ -1677,7 +1685,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
   end
 
   module Deploy_key = struct
-    open Lwt
+    open IO_infix
 
     let for_repo ?token ~user ~repo () =
       API.get_stream ?token ~uri:(URI.repo_deploy_keys ~user ~repo)
@@ -1698,7 +1706,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
   end
 
   module Issue = struct
-    open Lwt
+    open IO_infix
 
     let for_repo ?token ?creator ?mentioned ?assignee
         ?labels ?milestone ?state ?(sort=`Created)
@@ -1837,7 +1845,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
   end
 
   module Label = struct
-    open Lwt
+    open IO_infix
 
     let for_repo ?token ~user ~repo () =
       let uri = URI.repo_labels ~user ~repo in
@@ -1863,7 +1871,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
   end
 
   module Collaborator = struct
-    open Lwt
+    open IO_infix
 
     let for_repo ?token ~user ~repo () =
       let uri = URI.repo_collaborators ~user ~repo in
@@ -1891,7 +1899,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
   end
 
   module Status = struct
-    open Lwt
+    open IO_infix
 
     let for_ref ?token ~user ~repo ~git_ref () =
       let uri = URI.repo_statuses ~user ~repo ~git_ref in
@@ -1924,7 +1932,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
 
   module Repo = struct
     module Hook = struct
-      open Lwt
+      open IO_infix
 
       let for_repo ?token ~user ~repo () =
         let uri = URI.repo_hooks ~user ~repo in
@@ -1963,7 +1971,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
       let parse_event_metadata = Organization.Hook.parse_event_metadata
     end
 
-    open Lwt
+    open IO_infix
 
     let create ?token ?organization ~repo () =
       let body = string_of_new_repo repo in
@@ -2004,7 +2012,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
       let fail_handlers = [
         API.code_handler
           ~expected_code:`Not_found
-          (fun _ -> Lwt.return [])
+          (fun _ -> return [])
       ] in
       API.get_stream ?token ~uri
         ~fail_handlers
@@ -2023,7 +2031,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
       let fail_handlers = [
         API.code_handler
           ~expected_code:`Not_found
-          (fun _ -> Lwt.return [])
+          (fun _ -> return [])
       ] in
       API.get_stream ?token ~uri ~fail_handlers
         (fun b -> return (commits_of_string b))
@@ -2073,14 +2081,14 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
   end
 
   module Stats = struct
-    open Lwt
+    open IO_infix
 
     let contributors ?token ~user ~repo () =
       let uri = URI.repo_contributors_stats ~user ~repo in
       let fail_handlers = [
         API.code_handler
           ~expected_code:`Accepted
-          (fun _ -> Lwt.return [])
+          (fun _ -> return [])
       ] in
       API.get_stream ?token ~uri
         ~fail_handlers
@@ -2091,7 +2099,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
       let fail_handlers = [
           API.code_handler
             ~expected_code:`Accepted
-            (fun _ -> Lwt.return [])
+            (fun _ -> return [])
         ] in
       API.get_stream ?token ~uri
         ~fail_handlers
@@ -2102,7 +2110,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
       let fail_handlers = [
           API.code_handler
             ~expected_code:`Accepted
-            (fun _ -> Lwt.return [])
+            (fun _ -> return [])
         ] in
       API.get_stream ?token ~uri
         ~fail_handlers
@@ -2119,7 +2127,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
       let fail_handlers = [
           API.code_handler
             ~expected_code:`Accepted
-            (fun _ -> Lwt.return [])
+            (fun _ -> return [])
         ] in
       API.get_stream ?token ~uri
         ~fail_handlers
@@ -2127,7 +2135,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
   end
 
   module Event = struct
-    open Lwt
+    open IO_infix
 
     let for_repo ?token ~user ~repo () =
       let uri = URI.repo_events ~user ~repo in
@@ -2167,7 +2175,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
   end
 
   module Gist = struct
-    open Lwt
+    open IO_infix
 
     (* List gists https://docs.github.com/v3/gists/#list-gists
      * Parameters
@@ -2280,7 +2288,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
   end
 
   module Check = struct
-    open Lwt
+    open IO_infix
 
     let check_name_param check_name uri = match check_name with
       | None -> uri
@@ -2355,7 +2363,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
   end
     
   module Search = struct
-    open Lwt
+    open IO_infix
 
     let search uri string_of_qualifier mk
         ?token ?sort ?(direction=`Desc) ~qualifiers ~keywords () =
@@ -2389,7 +2397,7 @@ module Make(Env : Github_s.Env)(Time : Github_s.Time)(CL : Cohttp_lwt.S.Client)
   end
 
   module Emoji = struct
-    open Lwt
+    open IO_infix
 
     let list ?token () =
       let uri = URI.emojis in

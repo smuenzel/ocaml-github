@@ -20,8 +20,10 @@ open Cmdliner
 
 let map f = Term.(app (const f))
 
-let auth cookie = Lwt.(
-  Lwt_main.run (
+let auth cookie =
+  let open Jar_async in
+  let open Syntax in
+  run (
     Github_cookie_jar.init ()
     >>= fun jar ->
     Github_cookie_jar.get jar ~name:cookie
@@ -31,7 +33,6 @@ let auth cookie = Lwt.(
       exit 1
     | Some t -> Github.Token.of_string t.Github_t.auth_token
   )
-)
 
 let repos ?(doc_append="") () =
   let doc = "Repositories in user/repo format"^doc_append in

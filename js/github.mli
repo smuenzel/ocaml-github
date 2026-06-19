@@ -16,4 +16,4 @@
  *)
 
 
-include Github_s.Github
+include Github_s.Github with type 'a io = 'a Lwt.t

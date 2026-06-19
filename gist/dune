@@ -1,5 +1,5 @@
 (executable
- (libraries cohttp-lwt-unix github_unix cmdliner passwd)
+ (libraries async cohttp-async github_unix cmdliner passwd easy-format yojson)
   (public_name git-gist)
   (package github-unix)
   (name gist))

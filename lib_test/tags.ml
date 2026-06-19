@@ -1,4 +1,4 @@
-open Lwt
+open Test_async
 open Printf
 
 let get_auth_token_from_jar auth_id =
@@ -7,7 +7,7 @@ let get_auth_token_from_jar auth_id =
   Github_cookie_jar.get jar ~name:auth_id
   >>= function
   | Some auth -> return auth
-  | None -> Lwt.fail (Failure ("id '"^auth_id^"' not in cookie jar"))
+  | None -> Test_async.fail (Failure ("id '"^auth_id^"' not in cookie jar"))
 
 let get_tags_and_times ~user ~repo =
   let stream = Github.Repo.get_tags_and_times ~user ~repo () in
@@ -17,7 +17,7 @@ let get_tags_and_times ~user ~repo =
   ) stream
 
 ;;
-Lwt_main.run Github.Monad.(run (
+Test_async.run Github.Monad.(run (
   embed (get_auth_token_from_jar "test")
   >>= fun auth ->
   Github.(API.set_token (Token.of_auth auth))

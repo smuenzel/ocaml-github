@@ -17,7 +17,7 @@
 
 open Cmdliner
 open Printf
-open Lwt
+open Jar_async.Syntax
 
 let prompt = "Enter Github password: "
 
@@ -34,9 +34,9 @@ let complete_2fa c =
   let rec try_again f = Github.(Monad.(f () >>~ function
   | Result auths -> return auths
   | Two_factor mode ->
-    embed (Lwt_io.printf "Enter 2FA code from '%s': " mode)
+    embed (Jar_async.printf "Enter 2FA code from '%s': " mode)
     >>= fun () ->
-    embed (Lwt_io.(read_line stdin))
+    embed (Jar_async.read_line ())
     >>= fun otp ->
     let otp = Some otp in
     try_again (c ?otp)
@@ -47,7 +47,7 @@ let complete_2fa c =
 (* Command definitions *)
 let list_auth user pass =
   let open Github_t in
-  Lwt_main.run (
+  Jar_async.run (
     Github_cookie_jar.init ()
     >>= fun jar ->
     Passwd.get_if_unset ~prompt pass
@@ -76,7 +76,7 @@ let list_auth user pass =
   )
 
 let list_local () =
-  Lwt_main.run begin
+  Jar_async.run begin
     Github_cookie_jar.init () >>= fun jar ->
     Github_cookie_jar.get_all jar >|= fun local ->
     List.iter (fun (name, auth) ->
@@ -94,7 +94,7 @@ let make_auth
     user pass name scopes note note_url client_id client_secret fingerprint =
   let open Github_t in
   let note = match note with None -> name | Some note -> note in
-  Lwt_main.run (
+  Jar_async.run (
     Github_cookie_jar.init ()
     >>= fun jar ->
     Passwd.get_if_unset ~prompt pass
@@ -116,14 +116,14 @@ let make_auth
 
 let revoke_auth user pass name_or_id =
   let open Github_t in
-  Lwt_main.run (
+  Jar_async.run (
     Github_cookie_jar.init ()
     >>= fun jar ->
     Github_cookie_jar.get jar ~name:name_or_id
     >>= (function
-      | Some auth -> Lwt.return auth.auth_id
+      | Some auth -> return auth.auth_id
       | None ->
-        (try Lwt.return (Int64.of_string name_or_id)
+        (try return (Int64.of_string name_or_id)
          with _ ->
            Printf.eprintf "unknown name or id %s\n" name_or_id;
            exit 1
@@ -134,7 +134,7 @@ let revoke_auth user pass name_or_id =
     Github.Monad.run (complete_2fa (Github.Token.delete ~user ~pass ~id))
     >>= fun () ->
     Github_cookie_jar.get_all jar >>= fun local ->
-    Lwt_list.fold_left_s (fun jar (name,a) ->
+    fold_left_s (fun jar (name,a) ->
       if a.auth_id = id then
         Github_cookie_jar.delete jar ~name
       else return jar

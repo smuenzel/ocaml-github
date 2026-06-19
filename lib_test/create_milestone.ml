@@ -15,7 +15,7 @@
  *
  *)
 
-open Lwt
+open Test_async
 open Printf
 
 let token = Config.access_token
@@ -34,7 +34,7 @@ let t =
   ))) >>= fun milestone ->
 
   eprintf "created milestone number %d\n%!" (milestone.Github_t.milestone_number);
-  Lwt_unix.sleep 5.0 >>= fun () ->
+  Test_async.sleep 5.0 >>= fun () ->
   let num = milestone.Github_t.milestone_number in
   eprintf "about to update milestone\n";
   let milestone = {
@@ -49,10 +49,10 @@ let t =
     >|= Response.value
   ))) >>= fun _milestone ->
   eprintf "updated, sleeping\n";
-  Lwt_unix.sleep 5.0 >>= fun () ->
+  Test_async.sleep 5.0 >>= fun () ->
   Github.(Monad.(run (
     Milestone.delete ~token ~user:"avsm" ~repo:"ocaml-github" ~num ()
     >|= Response.value
   )))
 
-let _ = Lwt_main.run t
+let _ = Test_async.run t

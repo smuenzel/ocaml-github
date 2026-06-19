@@ -17,9 +17,10 @@
 
 (** Portable functor to the GitHub API.
 
-    The [Cohttp_lwt.Client] interface can be satisfied by a normal
-    [Cohttp_lwt_unix.Client], but also by the JavaScript Cohttp
-    client for use in a browser. *)
+    The {!Github_s.IO} interface abstracts the concurrency monad and
+    HTTP transport. It can be satisfied on top of [Cohttp_async] for
+    Unix, [Cohttp_lwt_jsoo] for use in a browser, or any other
+    [Cohttp] backend. *)
 
-module Make(Env: Github_s.Env)(Time: Github_s.Time)(CL : Cohttp_lwt.S.Client)
-  : Github_s.Github
+module Make(Env: Github_s.Env)(Time: Github_s.Time)(IO : Github_s.IO)
+  : Github_s.Github with type 'a io = 'a IO.t

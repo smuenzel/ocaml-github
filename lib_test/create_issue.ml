@@ -15,7 +15,7 @@
  *
  *)
 
-open Lwt
+open Test_async
 open Printf
 
 let token = Config.access_token
@@ -36,4 +36,4 @@ let t =
   eprintf "created issue number %d\n%!" (issue.Github_t.issue_number);
   return ()
 
-let _ = Lwt_main.run t
+let _ = Test_async.run t

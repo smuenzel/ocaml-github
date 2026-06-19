@@ -3,7 +3,7 @@ version: "4.5.1"
 synopsis: "GitHub APIv3 Unix library"
 description: """
 This library provides an OCaml interface to the [GitHub APIv3](https://docs.github.com/rest/)
-(JSON).  This package installs the Unix (Lwt) version."""
+(JSON).  This package installs the Unix (Async) version."""
 maintainer: ["Anil Madhavapeddy <anil@recoil.org>"]
 authors: [
   "Anil Madhavapeddy"
@@ -26,12 +26,14 @@ depends: [
   "ocaml" {>= "4.08.0"}
   "github" {= version}
   "cohttp" {>= "4.0.0"}
-  "cohttp-lwt-unix" {>= "4.0.0"}
+  "cohttp-async" {>= "4.0.0"}
+  "async"
+  "re"
+  "easy-format"
   "stringext"
   "cmdliner" {>= "1.1.0"}
   "yojson" {>= "3.0.0"}
   "base-unix"
-  "lwt"
 ]
 build: ["dune" "build" "-p" name "-j" jobs]
 run-test: ["dune" "runtest" "-p" name "-j" jobs]

@@ -16,12 +16,14 @@
  *
  *)
 
+open Async
+
 type t
 
-val init : ?jar_path:string -> unit -> t Lwt.t
-val save : t -> name:string -> auth:Github_t.auth -> t Lwt.t
-val delete : t -> name:string -> t Lwt.t
-val get_all : t -> (string * Github_t.auth) list Lwt.t
-val get : t -> name:string -> Github_t.auth option Lwt.t
+val init : ?jar_path:string -> unit -> t Deferred.t
+val save : t -> name:string -> auth:Github_t.auth -> t Deferred.t
+val delete : t -> name:string -> t Deferred.t
+val get_all : t -> (string * Github_t.auth) list Deferred.t
+val get : t -> name:string -> Github_t.auth option Deferred.t
 
 val jar_path : t -> string

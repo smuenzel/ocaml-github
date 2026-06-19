@@ -4,11 +4,11 @@ open Github_t
 let user = "ocaml"
 let repo = "opam-repository"
 
-let get_auth_token_from_jar auth_id = Lwt.(
+let get_auth_token_from_jar auth_id = Test_async.(
   Github_cookie_jar.init () >>= fun jar ->
   Github_cookie_jar.(get ~name:auth_id jar) >>= function
   | Some x -> return x
-  | None -> Lwt.fail (Failure ("id '"^auth_id^"' not in cookie jar"))
+  | None -> fail (Failure ("id '"^auth_id^"' not in cookie jar"))
 )
 
 let last_seen =
@@ -86,7 +86,7 @@ let t = Github.(Monad.(run (
 
 ;;
 
-try Lwt_main.run t
+try Test_async.run t
 with Github.Message (_, message) ->
   eprintf "GitHub API error: %s\n" (Github.API.string_of_message message);
   exit 1

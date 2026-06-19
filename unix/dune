@@ -2,4 +2,4 @@
  (name github_unix)
   (public_name github-unix)
   (wrapped false)
-  (libraries lwt.unix cohttp-lwt-unix github bytes))
+  (libraries async cohttp-async github re))

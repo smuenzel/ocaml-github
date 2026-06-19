@@ -19,7 +19,24 @@
 
 open Cmdliner
 open Printf
-open Lwt
+
+(* Async vocabulary replacing the Lwt the tool used to rely on. The
+   deferred-returning print is named [printf_d] so it does not shadow
+   the synchronous [Printf.printf]. *)
+let run d = Async.Thread_safe.block_on_async_exn (fun () -> d)
+let return = Async.Deferred.return
+let return_unit = Async.Deferred.return ()
+let fail (e : exn) : 'a Async.Deferred.t = raise e
+let ( >>= ) x f = Async.Deferred.bind x ~f
+let ( >|= ) x f = Async.Deferred.map x ~f
+let iter_s f l = Async.Deferred.List.iter ~how:`Sequential l ~f
+let map_s f l = Async.Deferred.List.map ~how:`Sequential l ~f
+let printf_d fmt =
+  Printf.ksprintf
+    (fun s -> print_string s; flush Stdlib.stdout; return ()) fmt
+let read_line_stdin () =
+  Async.Deferred.map (Async.Reader.read_line (Lazy.force Async.Reader.stdin))
+    ~f:(function `Ok s -> s | `Eof -> "")
 
 open Github_t
 module G = Github
@@ -44,16 +61,16 @@ let get_auth_token_from_jar auth_id =
   Github_cookie_jar.init () >>= fun jar ->
   Github_cookie_jar.(get jar ~name:auth_id) >>= function
   | Some x -> return x
-  | None -> Lwt.fail (Auth_token_not_found "given id not in cookie jar")
+  | None -> fail (Auth_token_not_found "given id not in cookie jar")
 
 (* TODO factor out 2FA code *)
 let complete_2fa c =
   let rec try_again f = Github.(Monad.(f () >>~ function
   | Result auths -> return auths
   | Two_factor mode ->
-    embed (Lwt_io.printf "Enter 2FA code from '%s': " mode)
+    embed (printf_d "Enter 2FA code from '%s': " mode)
     >>= fun () ->
-    embed (Lwt_io.(read_line stdin))
+    embed (read_line_stdin ())
     >>= fun otp ->
     let otp = Some otp in
     try_again (c ?otp)
@@ -77,16 +94,16 @@ let get_personal_access_token_from_github user pass token_name =
 
 let get_auth auth_id user pass token_name =
   match auth_id, user with
-  | "", "" -> Lwt.fail (Auth_token_not_found "must specify username or jar token id")
+  | "", "" -> fail (Auth_token_not_found "must specify username or jar token id")
   | _, "" -> get_auth_token_from_jar auth_id
   | "", _ -> get_personal_access_token_from_github user pass token_name
-  | _ -> Lwt.fail (Auth_token_not_found "must specify either username or jar token id")
+  | _ -> fail (Auth_token_not_found "must specify either username or jar token id")
 
 let login auth_id user pass token_name json pretty =
-  Lwt_main.run (
+  run (
     get_auth auth_id user pass token_name >>= fun code ->
     if json then
-      Lwt_io. printf "%s\n" (pretty_json pretty (Github_j.string_of_auth code))
+      printf_d "%s\n" (pretty_json pretty (Github_j.string_of_auth code))
     else
       return_unit
   )
@@ -102,36 +119,36 @@ let describe_gist g =
   printf "\n"
 
 let list_your_gists auth_id user pass token_name json pretty =
-  Lwt_main.run (
+  run (
     get_auth auth_id user pass token_name >>= fun code ->
     let token = G.Token.of_auth code in
     M.run (G.Stream.to_list (Gist.all ~token ())) >>= fun gists ->
-    if json then Lwt_io.printf "%s" (pretty_json pretty (Github_j.string_of_gists gists))
+    if json then printf_d "%s" (pretty_json pretty (Github_j.string_of_gists gists))
     else return (List.iter describe_gist gists)
   )
 
 let list_user_gists auth_id user pass token_name json pretty username =
-  Lwt_main.run (
+  run (
     get_auth auth_id user pass token_name >>= fun code ->
     let token = G.Token.of_auth code in
     M.run (G.Stream.to_list (Gist.for_user ~token ~user:username ()))
     >>= fun gists ->
-    if json then Lwt_io.printf "%s" (pretty_json pretty (Github_j.string_of_gists gists))
+    if json then printf_d "%s" (pretty_json pretty (Github_j.string_of_gists gists))
     else return (List.iter describe_gist gists)
   )
 
 (************************************************************************)
 (* Post gists *)
 let post_gist auth_id user pass token_name _json _pretty new_gist_public new_gist_description files =
-  Lwt_main.run (
+  run (
     get_auth auth_id user pass token_name >>= fun code ->
     let token = G.Token.of_auth code in
     (* get file contents *)
     let contents fname =
-      Lwt_io.(with_file ~mode:input fname read) >>= fun new_gist_content ->
-      Lwt.return (fname, {Github_t.new_gist_content})
+      Async.Reader.file_contents fname >>= fun new_gist_content ->
+      return (fname, {Github_t.new_gist_content})
     in
-    Lwt_list.map_s contents files >>= fun new_gist_files ->
+    map_s contents files >>= fun new_gist_files ->
     let gist = {
       Github_t.new_gist_files;
       new_gist_description;
@@ -177,36 +194,36 @@ let print_gist_file_info name file =
     file.gist_file_ty;
     string_of_opt file.gist_file_language;
   ] in
-  Lwt_io.printf "%-40s %-8s %s\n" name (string_of_size file.gist_file_size) flags
+  printf_d "%-40s %-8s %s\n" name (string_of_size file.gist_file_size) flags
 
 let gist_info auth_id user pass token_name json pretty gist_id =
-  Lwt_main.run (
+  run (
     get_auth auth_id user pass token_name >>= fun code ->
     let token = G.Token.of_auth code in
     M.(run (Gist.get ~token ~id:gist_id () >|= G.Response.value))
     >>= fun gist ->
     if json then
-      Lwt_io. printf "%s\n" (pretty_json pretty (Github_j.string_of_gist gist))
+      printf_d "%s\n" (pretty_json pretty (Github_j.string_of_gist gist))
     else
-      Lwt_list.iter_s
+      iter_s
         (fun (name,file) -> print_gist_file_info name file)
         gist.gist_files
   )
 
 let gist_file_info auth_id user pass token_name json pretty gist_id file =
-  Lwt_main.run (
+  run (
     get_auth auth_id user pass token_name >>= fun code ->
     let token = G.Token.of_auth code in
     M.(run (Gist.get ~token ~id:gist_id () >|= G.Response.value))
     >>= fun gist ->
-    (try Lwt.return (List.assoc file gist.gist_files)
-     with _ -> Lwt.fail (Gist_file_not_found file)) >>=
+    (try return (List.assoc file gist.gist_files)
+     with _ -> fail (Gist_file_not_found file)) >>=
     fun file_data ->
     if json then
-      Lwt_io. printf "%s\n" (pretty_json pretty (Github_j.string_of_gist_file file_data))
+      printf_d "%s\n" (pretty_json pretty (Github_j.string_of_gist_file file_data))
     else begin
       print_gist_file_info file file_data >>= fun () ->
-      Lwt_io.printf "url: %s\n" file_data.gist_file_raw_url
+      printf_d "url: %s\n" file_data.gist_file_raw_url
     end
   )
 

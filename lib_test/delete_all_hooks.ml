@@ -40,4 +40,4 @@ let t = Github.(Monad.(run Github_t.(
   return ()
 )))
 
-let _ = Lwt_main.run t
+let _ = Test_async.run t

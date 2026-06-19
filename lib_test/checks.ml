@@ -3,7 +3,7 @@ open Cmdliner
 let token = Config.access_token
 
 let list_check_runs_for_ref owner repo sha () =
-  Lwt_main.run begin
+  Test_async.run begin
     let open Github in
     let open Monad in
     run (
@@ -15,7 +15,7 @@ let list_check_runs_for_ref owner repo sha () =
   end
 
 let get_check_run owner repo check_run_id () =
-  Lwt_main.run begin
+  Test_async.run begin
     let open Github in
     let open Monad in
     run (

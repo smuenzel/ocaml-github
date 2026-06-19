@@ -15,7 +15,7 @@
  *
  *)
 
-open Lwt
+open Jar_async.Syntax
 open Cmdliner
 open Printf
 
@@ -158,7 +158,7 @@ let print_event event =
   return ()
 
 let listen ~token user repo s () =
-  Lwt_io.printf "listening for events on %s/%s\n" user repo
+  Jar_async.printf "listening for events on %s/%s\n" user repo
   >>= fun () ->
   let rec loop s = Github.(Monad.(
     Stream.poll s
@@ -169,13 +169,13 @@ let listen ~token user repo s () =
     match stream_opt with
     | None ->
       embed
-        (Lwt_io.printf "%f no new events on %s/%s (%d)\n"
+        (Jar_async.printf "%f no new events on %s/%s (%d)\n"
            now user repo remaining
         )
       >>= fun () -> loop s
     | Some s ->
       embed
-        (Lwt_io.printf "%f new events on %s/%s (%d)\n"
+        (Jar_async.printf "%f new events on %s/%s (%d)\n"
            now user repo remaining
         )
       >>= fun () -> loop s
@@ -189,15 +189,15 @@ let listen_events token repos =
     | _ -> eprintf "Repositories must be in username/repo format"; exit 1
   ) repos in
   (* Get the events per repo *)
-  Lwt_list.iter_s (fun (user,repo) -> Github.(Monad.(run (
+  iter_s (fun (user,repo) -> Github.(Monad.(run (
     let events = Event.for_repo ~token ~user ~repo () in
     Stream.next events
     >|= function
-    | Some (_,s) -> async (listen ~token user repo s)
+    | Some (_,s) -> Async.don't_wait_for (listen ~token user repo s ())
     | None -> assert false
   )))) repos >>= fun _events ->
-  let forever, _wakener = Lwt.wait () in
-  forever
+  (* Block forever, processing the background listeners. *)
+  Async.Deferred.never ()
 
 let cmd =
   let cookie = Jar_cli.cookie () in
@@ -207,7 +207,7 @@ let cmd =
     `S "BUGS";
     `P "Email bug reports to <mirageos-devel@lists.xenproject.org>.";
   ] in
-  let term = Term.((const (fun t r -> Lwt_main.run (listen_events t r)) $ cookie $ repos)) in
+  let term = Term.((const (fun t r -> Jar_async.run (listen_events t r)) $ cookie $ repos)) in
   let info = Cmd.info "git-listen-events" ~version:Jar_version.t ~doc ~man in
   Cmd.v info term
 

@@ -1,5 +1,5 @@
 (executables
- (libraries cohttp-lwt-unix github_unix cmdliner passwd)
+ (libraries async cohttp-async github_unix cmdliner passwd)
   (package github-unix)
   (public_names
    git-create-release

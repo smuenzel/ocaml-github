@@ -29,8 +29,6 @@ depends: [
   "ocaml" {>= "4.08.0"}
   "uri" {>= "1.9.0"}
   "cohttp" {>= "4.0.0"}
-  "lwt" {>= "2.4.4"}
-  "cohttp-lwt" {>= "4.0.0"}
   "github-data" {= version}
   "yojson" {>= "1.7.0"}
   "stringext"

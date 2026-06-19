@@ -44,4 +44,4 @@ let t =
   )
 
 ;;
-Lwt_main.run t
+Test_async.run t

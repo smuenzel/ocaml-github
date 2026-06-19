@@ -31,6 +31,11 @@ module type Github = sig
 
   (** {4 API Concepts} *)
 
+  type 'a io
+  (** ['a io] is the type of the underlying concurrency monad in which
+      API actions are run (e.g. [Lwt.t] or [Async.Deferred.t]). It is
+      fixed by the {!Github_core.Make} functor's [IO] argument. *)
+
   exception Message of Cohttp.Code.status_code * Github_t.message
   (** [Message] may be raised by any API call when the GitHub service
       returns an unexpected response code. Typical reasons for this
@@ -70,14 +75,14 @@ module type Github = sig
   end
 
   (** All API requests are bound through this monad which encapsulates
-      an Lwt cooperative thread and includes some state which may be
-      set via {!API} functions. *)
+      a cooperative thread of the underlying {!io} concurrency monad
+      and includes some state which may be set via {!API} functions. *)
   module Monad : sig
     type 'a t
-    (** ['a t] is an Lwt thread sensitive to GitHub API state. *)
+    (** ['a t] is an {!io} thread sensitive to GitHub API state. *)
 
     val return : 'a -> 'a t
-    (** [return x] is the value [x] wrapped in a state-sensitive Lwt thread. *)
+    (** [return x] is the value [x] wrapped in a state-sensitive thread. *)
 
     val bind : ('a -> 'b t) -> 'a t -> 'b t
     (** [bind m f] is the eventual value of [f] applied to the
@@ -105,15 +110,15 @@ module type Github = sig
     val fail : exn -> 'a t
     (** [fail exn] raises exception [exn] inside of the monad. *)
 
-    val run : 'a t -> 'a Lwt.t
-    (** [run m] is the Lwt thread corresponding to the sequence of API
+    val run : 'a t -> 'a io
+    (** [run m] is the {!io} thread corresponding to the sequence of API
         actions represented by [m]. Once a {!t} has been [run], any
         GitHub API state such as associated default security tokens or
         declared user agent string will not be available in
         subsequently bound functions. *)
 
-    val embed : 'a Lwt.t -> 'a t
-    (** [embed lwt] is an Lwt thread lifted into the GitHub API
+    val embed : 'a io -> 'a t
+    (** [embed io] is an {!io} thread lifted into the GitHub API
         monad. Its monadic state will be inherited from any monadic
         values bound before it. *)
   end
@@ -143,7 +148,7 @@ module type Github = sig
     (** ['a t] is a stream consisting roughly of a buffer and a means
         to refill it. *)
 
-    type 'a parse = string -> 'a list Lwt.t
+    type 'a parse = string -> 'a list io
     (** ['a parse] is the type of functions which extract elements
         from a paginated response. *)
 
@@ -215,7 +220,7 @@ module type Github = sig
       a subsequent invocation of the function which returns this
       type. *)
 
-  type +'a parse = string -> 'a Lwt.t
+  type 'a parse = string -> 'a io
   (** ['a parse] is the type of functions which extract meaningful
       values from GitHub responses. *)
 
@@ -277,7 +282,7 @@ module type Github = sig
 
     val of_code :
       client_id:string -> client_secret:string -> code:string ->
-      unit -> t option Lwt.t
+      unit -> t option io
     (** [of_code ~client_id ~client_secret ~code ()] is the {!t}
         granted by a [code] from an
         {{:https://docs.github.com/developers/apps/authorizing-oauth-apps#web-application-flow}
@@ -1877,7 +1882,42 @@ end
 module type Time = sig
   val now : unit -> float
   (** [now ()] is the current UNIX epoch time in seconds. *)
+end
 
-  val sleep : float -> unit Lwt.t
+(** A module of this type abstracts the concurrency monad and HTTP
+    transport used by {!Github_core.Make}. It can be satisfied on top
+    of {!Lwt} (e.g. with a [Cohttp_lwt] client) or {!Async} (with
+    [Cohttp_async]), allowing the same core to run on Unix, in a
+    browser via js_of_ocaml, or under MirageOS. *)
+module type IO = sig
+  type 'a t
+  (** ['a t] is the type of the underlying concurrency monad. *)
+
+  val return : 'a -> 'a t
+  (** [return x] is [x] lifted into the monad. *)
+
+  val bind : 'a t -> ('a -> 'b t) -> 'b t
+  (** [bind m f] sequences [f] after [m]. *)
+
+  val map : ('a -> 'b) -> 'a t -> 'b t
+  (** [map f m] applies [f] to the result of [m]. *)
+
+  val catch : (unit -> 'a t) -> (exn -> 'a t) -> 'a t
+  (** [catch try with] runs [try ()], handling any raised exception
+      with [with]. *)
+
+  val fail : exn -> 'a t
+  (** [fail exn] is a thread that fails with [exn]. *)
+
+  val sleep : float -> unit t
   (** [sleep sec] activates after [sec] seconds have elapsed. *)
+
+  val call :
+    headers:Cohttp.Header.t ->
+    body:string ->
+    chunked:bool ->
+    Cohttp.Code.meth -> Uri.t -> (Cohttp.Response.t * string) t
+  (** [call ~headers ~body ~chunked meth uri] performs the HTTP
+      request and returns the response envelope together with the full
+      response body read into a string. *)
 end

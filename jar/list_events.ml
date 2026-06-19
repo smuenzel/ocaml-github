@@ -15,7 +15,7 @@
  *
  *)
 
-open Lwt
+open Jar_async.Syntax
 open Cmdliner
 open Printf
 
@@ -165,14 +165,14 @@ let list_events token repos =
   ) repos in
   (* Get the events per repo *)
   begin
-    Lwt_list.fold_left_s (fun a (user,repo) ->
+    fold_left_s (fun a (user,repo) ->
       Github.(Monad.(run (
         let events = Event.for_repo ~token ~user ~repo () in
         Stream.to_list events (* TODO: bound!??! *)
       ))) >>= fun r ->
       return (r @ a)) [] repos
   end >>= fun events ->
-  Lwt_list.iter_s print_event events
+  iter_s print_event events
 
 let cmd =
   let cookie = Jar_cli.cookie () in
@@ -182,7 +182,7 @@ let cmd =
     `S "BUGS";
     `P "Email bug reports to <mirageos-devel@lists.xenproject.org>.";
   ] in
-  let term = Term.((const (fun t r -> Lwt_main.run (list_events t r)) $ cookie $ repos)) in
+  let term = Term.((const (fun t r -> Jar_async.run (list_events t r)) $ cookie $ repos)) in
   let info = Cmd.info "git-list-events" ~version:Jar_version.t ~doc ~man in
   Cmd.v info term
 

@@ -15,7 +15,7 @@
  *
  *)
 
-open Lwt
+open Jar_async.Syntax
 open Cmdliner
 open Printf
 
@@ -34,7 +34,7 @@ let sync_releases token src_user src_repo dst_user dst_repo =
     Stream.to_list releases
   ))) >>= fun src_tags ->
   let open Github_t in
-  Lwt_list.iter_s (fun r ->
+  iter_s (fun r ->
     let tag = List.find (fun x -> x.repo_tag_name = r.release_tag_name) src_tags in
     let _target = match r.release_target_commitish with
       | None -> "master"
@@ -62,7 +62,7 @@ let sync_releases token src_user src_repo dst_user dst_repo =
   ) src
 
 let run token src_user src_repo dst_user dst_repo =
-  Lwt_main.run (sync_releases token src_user src_repo dst_user dst_repo)
+  Jar_async.run (sync_releases token src_user src_repo dst_user dst_repo)
 
 let cmd =
   let cookie = Jar_cli.cookie () in

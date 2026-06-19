@@ -1,5 +1,5 @@
 (executables
- (libraries cohttp-lwt-unix github_unix stringext cmdliner)
+ (libraries async cohttp-async github_unix stringext cmdliner)
   (names 
    checks
    contributors

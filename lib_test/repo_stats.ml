@@ -1,4 +1,4 @@
-open Lwt
+open Test_async
 open Printf
 
 let token = Config.access_token
@@ -64,7 +64,7 @@ let t =
   return ()
 ;;
 
-try Lwt_main.run t
+try Test_async.run t
 with Github.Message (_, message) ->
   eprintf "GitHub API error: %s\n" (Github.API.string_of_message message);
   exit 1

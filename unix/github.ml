@@ -17,11 +17,38 @@
 
 module Time = struct
   let now = Unix.gettimeofday
-  let sleep = Lwt_unix.sleep
 end
 
 module Env = struct
   let debug = try Unix.getenv "GITHUB_DEBUG" <> "0" with _ -> false
 end
 
-include Github_core.Make(Env)(Time)(Cohttp_lwt_unix.Client)
+(* An {!Github_s.IO} implementation on top of Jane Street's Async and
+   the [Cohttp_async] client. *)
+module IO = struct
+  open Async
+
+  type 'a t = 'a Deferred.t
+
+  let return = Deferred.return
+  let bind t f = Deferred.bind t ~f
+  let map f t = Deferred.map t ~f
+  let fail exn = raise exn
+
+  let catch f handler =
+    Monitor.try_with ~extract_exn:true f
+    >>= function
+    | Ok x -> Deferred.return x
+    | Error exn -> handler exn
+
+  let sleep sec = Clock.after (Core.Time_float.Span.of_sec sec)
+
+  let call ~headers ~body ~chunked meth uri =
+    let body = Cohttp_async.Body.of_string body in
+    Cohttp_async.Client.call ~headers ~chunked ~body meth uri
+    >>= fun (resp, body) ->
+    Cohttp_async.Body.to_string body
+    >>| fun body -> (resp, body)
+end
+
+include Github_core.Make(Env)(Time)(IO)

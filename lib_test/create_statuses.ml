@@ -45,4 +45,4 @@ let t =
     return ()
   )))
 ;;
-Lwt_main.run t
+Test_async.run t

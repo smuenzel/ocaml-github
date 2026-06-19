@@ -4,7 +4,7 @@ let test_current_user =
   (* Test if the current user, associated with the access token, is correctly
      flagged as [`User]. *)
   let current_user =
-    Lwt_main.run begin
+    Test_async.run begin
       Github.(Monad.(run (User.current_info ~token () >|= Response.value)))
     end
   in
@@ -15,7 +15,7 @@ let test_current_user_first_org =
   (* Test if the current user, associated with the access token, first
      organization in the list is correctly flagged as [`Org]. *)
   let org =
-    Lwt_main.run begin
+    Test_async.run begin
       Github.(Monad.(run begin
           let orgs = Organization.current_user_orgs ~token () in
           Stream.next orgs >>= function
@@ -34,7 +34,7 @@ let test_ocaml_organization =
   (* Test if the OCaml organization (using the [/user/...] API) is correctly
      flagged as [`Org]. *)
   let ocaml_user =
-    Lwt_main.run begin
+    Test_async.run begin
       Github.(Monad.(run begin
           User.info ~token ~user:"ocaml" () >|= Response.value
         end))
@@ -47,7 +47,7 @@ let test_ocaml_repository =
   (* Test if the owner of the [opam] repository (using the [/repos/...] APIS) is
      correctly flag as [`Org]. *)
   let opam_repository =
-    Lwt_main.run begin
+    Test_async.run begin
       Github.(Monad.(run begin
           Repo.info ~token ~user:"ocaml" ~repo:"opam" () >|= Response.value
         end))

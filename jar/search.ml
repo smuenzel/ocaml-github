@@ -36,7 +36,7 @@ let print_repository ({
     | None -> ""
     | Some lang -> " ("^lang^")"
   in
-  Lwt_io.printf "%s%s [%d stars]\n<%s>\n%s\n\n" repository_full_name language
+  Jar_async.printf "%s%s [%d stars]\n<%s>\n%s\n\n" repository_full_name language
     repository_stargazers_count
     repository_html_url
     (match repository_description with None -> "" | Some d -> d)
@@ -53,13 +53,13 @@ let search token ?language ?sort keywords =
     >>= function
     | Some ({ T.repository_search_items;
               repository_search_total_count; _ }, _) ->
-      embed (Lwt_io.printf "%d results returned of %d total\n\n"
+      embed (Jar_async.printf "%d results returned of %d total\n\n"
                (List.length repository_search_items)
                repository_search_total_count)
       >>= fun () ->
-      embed (Lwt_list.iter_s print_repository repository_search_items)
+      embed (Jar_async.Syntax.iter_s print_repository repository_search_items)
     | None ->
-      embed (Lwt_io.printf "No more results.\n\n")
+      embed (Jar_async.printf "No more results.\n\n")
   )))
 
 let repo_cmd =
@@ -87,7 +87,7 @@ let repo_cmd =
   let doc = "search GitHub repositories" in
   let man = help_sections in
   let term = Term.((const (fun t language keywords sort ->
-    Lwt_main.run (search t ?language ?sort keywords)
+    Jar_async.run (search t ?language ?sort keywords)
   ) $ cookie $ language $ keywords $ sort)) in
   let info = Cmd.info "repo" ~version:Jar_version.t ~doc ~man in
   Cmd.v info term

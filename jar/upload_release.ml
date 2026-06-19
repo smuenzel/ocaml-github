@@ -15,7 +15,7 @@
  *
  *)
 
-open Lwt
+open Jar_async.Syntax
 open Cmdliner
 open Printf
 
@@ -27,21 +27,15 @@ let upload_release token user repo tag content_type filename =
   >>= fun r ->
   let id = r.release_id in
   print_endline (sprintf "uploading to release id %Ld" id);
-  begin
-    Lwt_io.file_length filename >|= Int64.to_int >>= fun len ->
-    let buf = Bytes.create len in
-    Lwt_io.with_file ~mode:Lwt_io.input filename
-      (fun ic -> Lwt_io.read_into_exactly ic buf 0 len)
-    >>= fun () -> return buf
-  end >>= fun body ->
-  let body = Bytes.to_string body in
+  Async.Reader.file_contents filename
+  >>= fun body ->
   ask_github (Github.Release.upload_asset
                 ~token ~user ~repo ~id ~filename ~content_type ~body)
   >>= fun _a ->
   return_unit
 
 let run token user repo tag content_type filename =
-  Lwt_main.run (upload_release token user repo tag content_type filename)
+  Jar_async.run (upload_release token user repo tag content_type filename)
 
 let cmd =
   let cookie = Jar_cli.cookie () in

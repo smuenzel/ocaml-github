@@ -77,7 +77,9 @@ Your Github application can now use it via the `Github_cookie_jar` module:
 
 ```ocaml
 # #require "github.unix";;
-# Github_cookie_jar.(init () |> Lwt_main.run |> get ~name:"rwo");;
+# open Async;;
+# Thread_safe.block_on_async_exn (fun () ->
+    Github_cookie_jar.(init () >>= fun jar -> get jar ~name:"rwo"));;
 - : Github_t.auth option =
 Some
  {Github_t.auth_scopes = [`Public_repo];

@@ -15,11 +15,12 @@
  *
  *)
 
-open Lwt
+open Test_async
 open Printf
 open Cohttp
-open Cohttp_lwt_unix
 open Config
+
+module Server = Cohttp_async.Server
 
 let scopes = [`Public_repo]
 let step1_link = Github.URI.authorize ~state:"TODO" ~scopes ~client_id ()
@@ -33,19 +34,18 @@ module Resp = struct
     let status = `Not_found in
     let headers = Header.of_list [ "Cache-control", "no-cache" ] in
     let body = sprintf "<html><body><h1>Error</h1><p>%s</p></body></html>" err in
-    Server.respond_string ~headers ~status ~body ()
+    Server.respond_string ~headers ~status body
 
   (* internal error *)
   let internal_error err =
     let status = `Internal_server_error in
     let headers = Header.of_list [ "Cache-control", "no-cache" ] in
     let body = sprintf "<html><body><h1>Internal Server Error</h1><p>%s</p></body></html>" err in
-    Server.respond_string ~headers ~status ~body
+    Server.respond_string ~headers ~status body
 
   (* dynamic response *)
   let dyn _req body =
-    let status = `OK in
-    Server.respond_string ~body ~status ()
+    Server.respond_string ~status:`OK body
 
   (* index page *)
   let index req =
@@ -64,22 +64,22 @@ module Resp = struct
           match Uri.get_query_param uri "code" with
           | Some hd -> hd
           | None -> "" in
-        Lwt.catch (
+        Test_async.catch (
           fun () ->
           Github.Token.of_code ~client_id ~client_secret ~code () >>= function
-          | None -> internal_error "no token in response" ()
+          | None -> internal_error "no token in response"
           | Some token ->
             dyn req (wrap_html ("ok: token is " ^ (Github.Token.to_string token))))
           (function
           | Failure e -> dyn req (wrap_html ("err: " ^ e))
-          | e -> Lwt.fail e)
+          | e -> Test_async.fail e)
     end
     | _ ->
         not_found req "dispatch"
 end
 
 (* main callback function *)
-let callback _conn_id req _body =
+let callback ~body:_ _addr req =
   let uri = Request.uri req in
   let path = Uri.path uri in
   printf "%s %s [%s]\n%!" (Code.string_of_method (Request.meth req)) path
@@ -91,11 +91,10 @@ let callback _conn_id req _body =
 
 let server_t =
   let port = 8080 in
-  let conn_closed _conn_id = () in
-  let spec = Cohttp_lwt_unix.Server.make ~callback ~conn_closed () in
-  let ctx = Cohttp_lwt_unix.Net.init () in
-  let mode = `TCP (`Port port) in
-  Cohttp_lwt_unix.Server.create ~ctx ~mode spec
+  Cohttp_async.Server.create ~on_handler_error:`Raise
+    (Async.Tcp.Where_to_listen.of_port port) callback
+  >>= fun _server ->
+  Async.Deferred.never ()
 
 let _ =
-  Lwt_main.run server_t
+  Test_async.run server_t

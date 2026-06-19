@@ -1,7 +1,7 @@
 let token = Config.access_token
 
 let user =
-  Lwt_main.run (
+  Test_async.run (
     Github.(Monad.(run (
       User.current_info ~token () >|= Response.value
     )))
